@@ -33,6 +33,7 @@
  *
  */
 
+#include <openssl/x509v3.h>
 #include "tls.h"
 
 #ifdef USE_OPENSSL
@@ -360,10 +361,50 @@ bool tls_get_type(tls_ctx_t *ctx)
 }
 
 /**
+ * Copy the first URI subject alternative name of a certificate
+ *
+ * @return true if the certificate has one and it fits
+ */
+static bool tls_cert_uri(X509 *cert, char *out, size_t size)
+{
+	GENERAL_NAMES *names;
+	bool found = false;
+	int i;
+
+	names = X509_get_ext_d2i(cert, NID_subject_alt_name, NULL, NULL);
+	if (!names)
+		return false;
+
+	for (i = 0; i < sk_GENERAL_NAME_num(names) && !found; i++) {
+		const GENERAL_NAME *name = sk_GENERAL_NAME_value(names, i);
+		const unsigned char *data;
+		int len;
+
+		if (name->type != GEN_URI)
+			continue;
+		data = ASN1_STRING_get0_data(name->d.uniformResourceIdentifier);
+		len = ASN1_STRING_length(name->d.uniformResourceIdentifier);
+		/* An identity must not be cut short or carry a NUL */
+		if (len <= 0 || sizeof(TLS_ID_URI) - 1 + len >= size ||
+		    memchr(data, '\0', len))
+			continue;
+		memcpy(out, TLS_ID_URI, sizeof(TLS_ID_URI) - 1);
+		memcpy(out + sizeof(TLS_ID_URI) - 1, data, len);
+		out[sizeof(TLS_ID_URI) - 1 + len] = '\0';
+		found = true;
+	}
+	GENERAL_NAMES_free(names);
+	return found;
+}
+
+/**
  * Verify peer certificate and extract identity
  *
  * @param ctx           TLS context
- * @param peer_identity Buffer to store peer identity (CN from certificate)
+ * @param peer_identity Buffer to store the peer identity: "URI:" and the
+ *                      certificate's first URI subject alternative name,
+ *                      else "CN:" and its subject CN.
+ *                      Empty if the peer sent no certificate.
  * @param id_size       Size of the peer_identity buffer
  * @return              true if verification succeeded, false otherwise
  */
@@ -373,21 +414,21 @@ bool tls_verify_peer(tls_ctx_t *ctx, char *peer_identity,
 	X509 *cert;
 	X509_NAME *subject;
 	char buf[256];
+	int cn_len;
 
 	LogDebugTLS(TLS_HANDSHAKE, "%s:%" PRId32 , __func__, __LINE__);
 
-	if (!ctx || !ctx->ssl) {
+	if (!ctx || !ctx->ssl || !peer_identity || id_size == 0) {
 		LogCritTLS(TLS_HANDSHAKE, "Invalid TLS context");
 		return false;
 	}
+	peer_identity[0] = '\0';
 
 	/* Get client certificate */
 	cert = SSL_get_peer_certificate(ctx->ssl);
 	if (!cert) {
 		LogDebugTLS(TLS_HANDSHAKE,
 			    "Client did not provide a certificate");
-		if (peer_identity && id_size > 0)
-			strlcpy(peer_identity, "anonymous", id_size);
 		return true; /* Allow connections without client cert */
 	}
 
@@ -402,6 +443,14 @@ bool tls_verify_peer(tls_ctx_t *ctx, char *peer_identity,
 		return false;
 	}
 
+	if (tls_cert_uri(cert, peer_identity, id_size)) {
+		LogDebugTLS(TLS_HANDSHAKE,
+			    "Client authenticated with certificate URI: %s",
+			    peer_identity);
+		X509_free(cert);
+		return true;
+	}
+
 	/* Extract Common Name from certificate */
 	subject = X509_get_subject_name(cert);
 	if (!subject) {
@@ -412,19 +461,17 @@ bool tls_verify_peer(tls_ctx_t *ctx, char *peer_identity,
 	}
 
 	/* Get the common name */
-	int cn_len = X509_NAME_get_text_by_NID(subject, NID_commonName, buf,
-					       sizeof(buf));
-	if (cn_len < 0) {
+	cn_len = X509_NAME_get_text_by_NID(subject, NID_commonName, buf,
+					   sizeof(buf));
+	if (cn_len <= 0 || sizeof(TLS_ID_CN) - 1 + cn_len >= id_size ||
+	    strlen(buf) != (size_t)cn_len) {
 		LogWarnTLS(TLS_HANDSHAKE,
 			   "Could not get CN from client certificate");
 		X509_free(cert);
 		return false;
 	}
 
-	/* Copy the common name to the output buffer if provided */
-	if (peer_identity && id_size > 0) {
-		strlcpy(peer_identity, buf, id_size);
-	}
+	snprintf(peer_identity, id_size, "%s%s", TLS_ID_CN, buf);
 
 	LogDebugTLS(TLS_HANDSHAKE,
 		    "Client authenticated with certificate CN: %s", buf);

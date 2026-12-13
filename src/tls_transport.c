@@ -114,10 +114,10 @@ bool xp_tls_init_impl(SVCXPRT *xprt)
 		goto out;
 	}
 
-	/* Verify client certificate */
-	char peer_identity[512];
-	if (!tls_verify_peer(xprt->xp_tls.tls_ctx, peer_identity,
-				 sizeof(peer_identity))) {
+	/* Verify client certificate and keep who it names */
+	if (!tls_verify_peer(xprt->xp_tls.tls_ctx, xprt->xp_tls.peer_id,
+			     sizeof(xprt->xp_tls.peer_id))) {
+		xprt->xp_tls.peer_id[0] = '\0';
 		LogWarnTLS(TLS_HANDSHAKE,
 			   "Client certificate verification failed for fd %"
 			   PRId32 , xprt->xp_fd);
@@ -129,7 +129,8 @@ bool xp_tls_init_impl(SVCXPRT *xprt)
 	xprt->xp_tls.mtls = tls_get_type(xprt->xp_tls.tls_ctx);
 	xprt->xp_tls.tls_established = true;
 	LogEventTLS(TLS_HANDSHAKE, "TLS connection established for fd %" PRId32
-		    " client: %s mtls:%d", xprt->xp_fd, ip, xprt->xp_tls.mtls);
+		    " client: %s mtls:%d identity:%s", xprt->xp_fd, ip,
+		    xprt->xp_tls.mtls, xprt->xp_tls.peer_id);
 
 	ret = true;
 out:

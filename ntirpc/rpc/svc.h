@@ -243,6 +243,12 @@ struct svc_req;			/* forward decl. */
 typedef enum xprt_stat (*svc_req_fun_t) (struct svc_req *);
 
 #ifdef USE_TLS
+/** Longest identity kept from a peer's certificate */
+#define TLS_PEER_ID_MAX 256
+/** Prefixes saying which part of the certificate an identity came from */
+#define TLS_ID_URI "URI:"
+#define TLS_ID_CN "CN:"
+
 struct xp_tls {
 	void *tls_ctx;        /* TLS context */
 	pthread_mutex_t tls_lock;
@@ -255,6 +261,11 @@ struct xp_tls {
 	bool mtls; /* type of TLS handshake, is mtls is true */
 	bool not_first_packet; /* Used for identifying TLS connection request
 				 which doesnt use AUTH_TLS */
+	/* Identity of the peer's verified certificate: TLS_ID_URI and its
+	 * first URI subject alternative name, else TLS_ID_CN and its subject
+	 * CN, so that a CN can never pass for a URI. Empty when the peer sent
+	 * no certificate. Set once, when the handshake completes. */
+	char peer_id[TLS_PEER_ID_MAX];
 };
 #endif
 

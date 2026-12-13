@@ -605,10 +605,44 @@ bool tls_close(tls_ctx_t *ctx)
 }
 
 /**
+ * Copy the first URI subject alternative name of a certificate
+ *
+ * @return true if the certificate has one and it fits
+ */
+static bool tls_cert_uri(gnutls_x509_crt_t cert, char *out, size_t size)
+{
+	unsigned int seq;
+
+	for (seq = 0;; seq++) {
+		char name[TLS_PEER_ID_MAX];
+		size_t len = sizeof(name);
+		int type;
+
+		type = gnutls_x509_crt_get_subject_alt_name(cert, seq, name,
+							    &len, NULL);
+		if (type == GNUTLS_E_REQUESTED_DATA_NOT_AVAILABLE)
+			return false;
+		if (type != GNUTLS_SAN_URI)
+			continue; /* includes names too long for us */
+		/* An identity must not be cut short or carry a NUL */
+		if (len == 0 || sizeof(TLS_ID_URI) - 1 + len >= size ||
+		    memchr(name, '\0', len))
+			continue;
+		memcpy(out, TLS_ID_URI, sizeof(TLS_ID_URI) - 1);
+		memcpy(out + sizeof(TLS_ID_URI) - 1, name, len);
+		out[sizeof(TLS_ID_URI) - 1 + len] = '\0';
+		return true;
+	}
+}
+
+/**
  * Verify peer certificate and extract identity
  *
  * @param ctx           TLS context
- * @param peer_identity Buffer to store peer identity (CN from certificate)
+ * @param peer_identity Buffer to store the peer identity: "URI:" and the
+ *                      certificate's first URI subject alternative name,
+ *                      else "CN:" and its subject CN.
+ *                      Empty if the peer sent no certificate.
  * @param id_size       Size of the peer_identity buffer
  * @return              true if verification succeeded, false otherwise
  */
@@ -621,13 +655,16 @@ bool tls_verify_peer(tls_ctx_t *ctx, char *peer_identity,
 	unsigned int cert_list_size;
 	/* To extract Common Name from certificate */
 	gnutls_x509_crt_t cert;
+	char buf[256];
+	size_t buf_size = sizeof(buf);
 
 	LogDebugTLS(TLS_HANDSHAKE, "%s:%" PRId32 , __func__, __LINE__);
 
-	if (!ctx || !ctx->session) {
+	if (!ctx || !ctx->session || !peer_identity || id_size == 0) {
 		LogCritTLS(TLS_HANDSHAKE, "Invalid TLS context");
 		return false;
 	}
+	peer_identity[0] = '\0';
 
 	/* Check if client provided a certificate */
 	cert_list = gnutls_certificate_get_peers(ctx->session, &cert_list_size);
@@ -635,8 +672,6 @@ bool tls_verify_peer(tls_ctx_t *ctx, char *peer_identity,
 	if (cert_list == NULL || cert_list_size == 0) {
 		LogDebugTLS(TLS_HANDSHAKE,
 			    "Client did not provide a certificate");
-		if (peer_identity && id_size > 0)
-			strlcpy(peer_identity, "anonymous", id_size);
 		return true; /* Allow connections without client cert */
 	}
 
@@ -682,24 +717,28 @@ bool tls_verify_peer(tls_ctx_t *ctx, char *peer_identity,
 		return false;
 	}
 
-	/* Get the common name */
-	char buf[256];
-	size_t buf_size = sizeof(buf);
+	if (tls_cert_uri(cert, peer_identity, id_size)) {
+		LogDebugTLS(TLS_HANDSHAKE,
+			    "Client authenticated with certificate URI: %s",
+			    peer_identity);
+		gnutls_x509_crt_deinit(cert);
+		return true;
+	}
 
+	/* Get the common name */
 	ret = gnutls_x509_crt_get_dn_by_oid(cert, GNUTLS_OID_X520_COMMON_NAME,
 					    0, 0, buf, &buf_size);
-	if (ret < 0) {
+	if (ret < 0 || buf_size == 0 ||
+	    sizeof(TLS_ID_CN) - 1 + buf_size >= id_size ||
+	    strlen(buf) != buf_size) {
 		LogWarnTLS(TLS_HANDSHAKE,
 			   "Could not get CN from client certificate: %s",
-			   get_gnutls_error(ret));
+			   ret < 0 ? get_gnutls_error(ret) : "bad length");
 		gnutls_x509_crt_deinit(cert);
 		return false;
 	}
 
-	/* Copy the common name to the output buffer if provided */
-	if (peer_identity && id_size > 0) {
-		strlcpy(peer_identity, buf, id_size);
-	}
+	snprintf(peer_identity, id_size, "%s%s", TLS_ID_CN, buf);
 
 	LogDebugTLS(TLS_HANDSHAKE,
 		    "Client authenticated with certificate CN: %s", buf);
