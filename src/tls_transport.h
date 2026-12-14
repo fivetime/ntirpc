@@ -5,6 +5,7 @@ extern tls_cred_t *tls_cred_init(const char *cert_file, const char *key_file,
 		const char *ca_file, const char *ciphers,
 		const char *min_version, bool ktls, bool debug);
 extern bool tls_handshake(tls_ctx_t *ctx);
+extern const char *tls_verify_error(tls_ctx_t *ctx);
 extern ssize_t tls_recv(tls_ctx_t *ctx, void *buf, size_t len, int flags);
 extern ssize_t tls_send(tls_ctx_t *ctx, const struct msghdr *msg, int flags);
 extern int tls_datapending(tls_ctx_t *ctx);

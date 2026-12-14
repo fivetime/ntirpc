@@ -333,6 +333,26 @@ retry:
 }
 
 /**
+ * Why the peer's certificate was not accepted
+ *
+ * @param ctx          TLS context
+ * @return             The reason, or NULL if verification found no fault
+ */
+const char *tls_verify_error(tls_ctx_t *ctx)
+{
+	long verify_result;
+
+	if (!ctx || !ctx->ssl)
+		return NULL;
+
+	verify_result = SSL_get_verify_result(ctx->ssl);
+	if (verify_result == X509_V_OK)
+		return NULL;
+
+	return X509_verify_cert_error_string(verify_result);
+}
+
+/**
  * Check secure connection is TLS or MTLS
  *
  * @param ctx          TLS context

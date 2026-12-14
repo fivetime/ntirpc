@@ -108,8 +108,15 @@ bool xp_tls_init_impl(SVCXPRT *xprt)
 
 	/* Perform TLS handshake */
 	if (!tls_handshake(xprt->xp_tls.tls_ctx)) {
+		const char *why = tls_verify_error(xprt->xp_tls.tls_ctx);
+
+		/* Who it was and what was wrong with its certificate, on one
+		 * line: there is nothing else to tell an expired client from
+		 * a stranger by.
+		 */
 		LogWarnTLS(TLS_HANDSHAKE, "TLS handshake failed for fd %"
-			   PRId32 , xprt->xp_fd);
+			   PRId32 " client: %s certificate: %s", xprt->xp_fd,
+			   ip, why ? why : "no verification error");
 		ret = false;
 		goto out;
 	}
@@ -120,7 +127,7 @@ bool xp_tls_init_impl(SVCXPRT *xprt)
 		xprt->xp_tls.peer_id[0] = '\0';
 		LogWarnTLS(TLS_HANDSHAKE,
 			   "Client certificate verification failed for fd %"
-			   PRId32 , xprt->xp_fd);
+			   PRId32 " client: %s", xprt->xp_fd, ip);
 		ret = false;
 		goto out;
 	}

@@ -333,6 +333,34 @@ retry:
 }
 
 /**
+ * Why the peer's certificate was not accepted
+ *
+ * @param ctx          TLS context
+ * @return             The reason, or NULL if verification found no fault
+ */
+const char *tls_verify_error(tls_ctx_t *ctx)
+{
+	unsigned int status;
+
+	if (!ctx || !ctx->session)
+		return NULL;
+
+	status = gnutls_session_get_verify_cert_status(ctx->session);
+	if (status == 0)
+		return NULL;
+	if (status & GNUTLS_CERT_EXPIRED)
+		return "certificate has expired";
+	if (status & GNUTLS_CERT_NOT_ACTIVATED)
+		return "certificate is not yet valid";
+	if (status & GNUTLS_CERT_REVOKED)
+		return "certificate revoked";
+	if (status & (GNUTLS_CERT_SIGNER_NOT_FOUND |
+		      GNUTLS_CERT_SIGNER_NOT_CA))
+		return "unable to get issuer certificate";
+	return "certificate verify failed";
+}
+
+/**
  * Check secure connection is TLS or MTLS
  *
  * @param ctx          TLS context
